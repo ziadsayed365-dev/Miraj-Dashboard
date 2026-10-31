@@ -1,6 +1,8 @@
 import { getCampaignPnl } from "@/lib/reports/campaign-pnl";
+import { getChatTagSettings } from "@/lib/reports/chat-campaigns";
 import { egyptToday, addDays } from "@/lib/dates";
 import { CampaignsTabs } from "./campaigns-tabs";
+import { ChatCampaignsSettings } from "./chat-campaigns-settings";
 import { ExportCampaignsPdf } from "./export-campaigns-pdf";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +15,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
   const fromRaw = params.from && params.from.length > 0 ? params.from : to;
   const from = fromRaw <= to ? fromRaw : to;
 
-  const report = await getCampaignPnl(from, to);
+  const [report, chatSettings] = await Promise.all([getCampaignPnl(from, to), getChatTagSettings()]);
 
   return (
     <div className="space-y-6">
@@ -61,6 +63,8 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
         canViewPnl
         canViewProducts
       />
+
+      <ChatCampaignsSettings tags={chatSettings.tags} options={chatSettings.options} />
     </div>
   );
 }

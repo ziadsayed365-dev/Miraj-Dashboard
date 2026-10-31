@@ -143,6 +143,7 @@ const ORDERS_QUERY = `
           name
           createdAt
           cancelledAt
+          tags
           displayFinancialStatus
           totalPriceSet { shopMoney { amount currencyCode } }
           subtotalPriceSet { shopMoney { amount } }
@@ -301,6 +302,10 @@ async function upsertOrder(
         order_number: node.name,
         order_created_at: orderCreatedAt,
         egypt_day: toEgyptDay(orderCreatedAt),
+        // Shopify order tags verbatim - used for chat/Messages-campaign
+        // attribution (see src/lib/reports/chat-campaigns.ts). An order with no
+        // tags comes back as [], which overwrites any stale value cleanly.
+        tags: Array.isArray(node.tags) ? node.tags : [],
         total_price: totalPrice,
         currency: node.totalPriceSet?.shopMoney?.currencyCode ?? "EGP",
         shipping_fee_charged: node.totalShippingPriceSet?.shopMoney?.amount ?? null,

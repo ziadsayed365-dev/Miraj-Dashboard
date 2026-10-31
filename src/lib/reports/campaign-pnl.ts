@@ -9,6 +9,7 @@ import { addDays, egyptToday } from "@/lib/dates";
 import { getSkuProjectionRates } from "@/lib/engine/monthly-rate";
 import { REPORTED_AD_SEGMENT } from "@/lib/ad-segment";
 import { ADSET_LEVEL_CAMPAIGNS } from "@/lib/ad-split";
+import { loadChatMapping, chatTagKey, chatGroupKey, chatGroupLabel, isChatGroupKey } from "@/lib/reports/chat-campaigns";
 
 // Campaigns P&L: one row per Meta campaign over a date range.
 //
@@ -72,6 +73,28 @@ export type CampaignPnlResult = {
 // is one the token can't read.
 const UNKNOWN_CAMPAIGN = UNKNOWN_META_CAMPAIGN;
 
+type OrderRow = {
+  id: number;
+  order_number: string;
+  cancelled_at: string | null;
+  // Null for an order pulled in only by a chat tag (a Messages-campaign sale
+  // that never produced an ad click); otherwise the last-click campaign.
+  meta_campaign_id: string | null;
+  meta_adset_id: string | null;
+  tags: string[] | null;
+  order_line_items: {
+    product_id: number | null;
+    variant_id: number | null;
+    quantity: number;
+    unit_price: number | null;
+    cost_of_goods: number | null;
+    product_title_raw: string | null;
+  }[];
+};
+
+const ORDER_SELECT =
+  "id, order_number, cancelled_at, meta_campaign_id, meta_adset_id, tags, order_line_items(product_id, variant_id, quantity, unit_price, cost_of_goods, product_title_raw)";
+
 export const getCampaignPnl = unstable_cache(computeCampaignPnl, ["campaign-pnl"], {
   revalidate: REPORT_CACHE_SECONDS,
   tags: [REPORT_CACHE_TAG],
@@ -83,24 +106,15 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
   const empty: CampaignPnlResult = { from, to: effTo, campaigns: [], placedOrders: 0, attributedOrders: 0, uncheckedOrders: 0 };
   if (effTo < from) return empty;
 
-  const [orders, spendRows, products, variants, skuRates, placed, unchecked] = await Promise.all([
-    fetchAllRows<{
-      order_number: string;
-      cancelled_at: string | null;
-      meta_campaign_id: string;
-      meta_adset_id: string | null;
-      order_line_items: {
-        product_id: number | null;
-        variant_id: number | null;
-        quantity: number;
-        unit_price: number | null;
-        cost_of_goods: number | null;
-        product_title_raw: string | null;
-      }[];
-    }>(
+  // Which chat tags map to which campaigns - needed before the order fetch so
+  // tagged orders (which may have no meta_campaign_id) are pulled in too.
+  const chat = await loadChatMapping();
+
+  const [ordersA, spendRows, products, variants, skuRates, placed, unchecked] = await Promise.all([
+    fetchAllRows<OrderRow>(
       supabase,
       "orders",
-      "id, order_number, cancelled_at, meta_campaign_id, meta_adset_id, order_line_items(product_id, variant_id, quantity, unit_price, cost_of_goods, product_title_raw)",
+      ORDER_SELECT,
       (query) =>
         query
           .gte("egypt_day", from)
@@ -127,6 +141,20 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
   if (placed.error) throw new Error(`Failed to count orders: ${placed.error.message}`);
   if (unchecked.error) throw new Error(`Failed to count unattributed orders: ${unchecked.error.message}`);
 
+  // Chat-tagged orders are credited by their tag, not an ad click, so they can
+  // have a null meta_campaign_id and fall outside the query above. Pull them in
+  // by tag and merge (an order in both appears once).
+  const chatOrders =
+    chat.exactTags.length > 0
+      ? await fetchAllRows<OrderRow>(supabase, "orders", ORDER_SELECT, (query) =>
+          query.gte("egypt_day", from).lte("egypt_day", effTo).overlaps("tags", chat.exactTags)
+        )
+      : [];
+  const ordersById = new Map<number, OrderRow>();
+  for (const o of ordersA) ordersById.set(o.id, o);
+  for (const o of chatOrders) ordersById.set(o.id, o);
+  const orders = [...ordersById.values()];
+
   // "Product — Variant" as on Analysis by Product; Shopify's "Default Title"
   // placeholder is never shown.
   const productName = new Map(products.map((p) => [p.id, p.name]));
@@ -145,14 +173,23 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
     cancelledProducts: ProductAcc;
     nameDate: string;
   };
+  const nameFor = (id: string | null): string => {
+    if (id === null) return "Spend not matched to a campaign";
+    if (id === UNKNOWN_CAMPAIGN) return "Meta ad, campaign unknown";
+    if (isChatGroupKey(id)) {
+      const key = id.slice("chat:".length);
+      return chatGroupLabel(chat.displayTag.get(key) ?? key);
+    }
+    return `Campaign ${id}`;
+  };
+
   const byCampaign = new Map<string | null, Acc>();
   const acc = (id: string | null): Acc => {
     let a = byCampaign.get(id);
     if (!a) {
       a = {
         campaignId: id,
-        name:
-          id === null ? "Spend not matched to a campaign" : id === UNKNOWN_CAMPAIGN ? "Meta ad, campaign unknown" : `Campaign ${id}`,
+        name: nameFor(id),
         nameDate: "",
         orders: 0,
         items: 0,
@@ -171,10 +208,14 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
   };
 
   // Spend first, so the campaign's name is the latest one it ran under in range.
+  // A campaign bound to a chat tag has its spend rerouted into that group row,
+  // and keeps the group's label rather than its own Meta name.
   for (const r of spendRows) {
-    const a = acc(r.campaign_id);
+    const chatKey = r.campaign_id !== null ? chat.campaignToTag.get(r.campaign_id) : undefined;
+    const key = chatKey ? chatGroupKey(chatKey) : r.campaign_id;
+    const a = acc(key);
     a.adSpend += Number(r.spend);
-    if (r.campaign_id !== null && r.campaign_name && r.date >= a.nameDate) {
+    if (!chatKey && r.campaign_id !== null && r.campaign_name && r.date >= a.nameDate) {
       a.name = r.campaign_name;
       a.nameDate = r.date;
     }
@@ -193,13 +234,28 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
 
   let attributedOrders = 0;
   for (const order of orders) {
-    // A campaign split by ad set is reported per ad set, like its spend.
-    const key =
-      order.meta_campaign_id === UNKNOWN_CAMPAIGN
-        ? UNKNOWN_CAMPAIGN
-        : ADSET_LEVEL_CAMPAIGNS.has(order.meta_campaign_id) && order.meta_adset_id
-          ? order.meta_adset_id
-          : order.meta_campaign_id;
+    // A hand-applied chat tag WINS: the order is credited to that chat group,
+    // overriding any last-click attribution it might also carry.
+    const taggedKey = (order.tags ?? []).map(chatTagKey).find((k) => chat.tagToCampaigns.has(k));
+    let key: string;
+    if (taggedKey) {
+      key = chatGroupKey(taggedKey);
+    } else if (order.meta_campaign_id === null) {
+      // Only reachable for an order pulled in by a tag that isn't mapped - no
+      // ad click and nothing to credit it to, so skip it.
+      continue;
+    } else if (order.meta_campaign_id === UNKNOWN_CAMPAIGN) {
+      key = UNKNOWN_CAMPAIGN;
+    } else if (chat.campaignToTag.has(order.meta_campaign_id)) {
+      // Its last-click campaign is one bound to a chat group - keep the order
+      // with that group's spend.
+      key = chatGroupKey(chat.campaignToTag.get(order.meta_campaign_id)!);
+    } else if (ADSET_LEVEL_CAMPAIGNS.has(order.meta_campaign_id) && order.meta_adset_id) {
+      // A campaign split by ad set is reported per ad set, like its spend.
+      key = order.meta_adset_id;
+    } else {
+      key = order.meta_campaign_id;
+    }
     attributedOrders++;
     const a = acc(key);
     a.orders++;
@@ -228,7 +284,7 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
   // A campaign with orders but no spend in range (its spend fell on the day
   // before, say) still needs its real name rather than its id.
   const unnamed = [...byCampaign.values()]
-    .filter((a) => a.campaignId !== null && a.campaignId !== UNKNOWN_CAMPAIGN && a.nameDate === "")
+    .filter((a) => a.campaignId !== null && a.campaignId !== UNKNOWN_CAMPAIGN && !isChatGroupKey(a.campaignId) && a.nameDate === "")
     .map((a) => a.campaignId!);
   for (const batch of inBatches(unnamed)) {
     const { data, error } = await supabase
