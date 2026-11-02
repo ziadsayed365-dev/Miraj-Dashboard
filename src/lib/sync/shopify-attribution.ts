@@ -1,7 +1,7 @@
 import "server-only";
 import { supabase } from "@/lib/supabase";
 import { getShopifyAccessToken, shopifyGraphQL } from "@/lib/shopify";
-import { egyptToday, addDays } from "@/lib/dates";
+import { egyptToday, addDays, egyptOffset } from "@/lib/dates";
 import { inBatches } from "@/lib/in-batches";
 
 // Which Meta campaign brought each order in, for the Campaigns P&L.
@@ -148,8 +148,8 @@ export async function syncShopifyAttribution(opts: { from?: string; to?: string 
 
   try {
     const accessToken = await getShopifyAccessToken();
-    // Egypt days are fixed UTC+3, the same rule orders.egypt_day is built on.
-    const searchQuery = `created_at:>='${from}T00:00:00+03:00' AND created_at:<'${addDays(to, 1)}T00:00:00+03:00'`;
+    // Egypt days follow the Africa/Cairo timezone (DST-aware).
+    const searchQuery = `created_at:>='${from}T00:00:00${egyptOffset(from)}' AND created_at:<'${addDays(to, 1)}T00:00:00${egyptOffset(addDays(to, 1))}'`;
 
     const found = new Map<string, AttributionRow>();
     let notReady = 0;

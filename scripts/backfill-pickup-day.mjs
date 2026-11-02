@@ -11,6 +11,8 @@
 import { createClient } from "@supabase/supabase-js";
 import fs from "node:fs";
 import path from "node:path";
+const EG_DAY_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" });
+const egyptDay = (v = Date.now()) => EG_DAY_FMT.format(v instanceof Date ? v : new Date(v));
 
 const APPLY = process.argv.includes("--apply");
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -33,7 +35,7 @@ const sb = createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
 
 // Egypt day = fixed UTC+3 offset (matches toEgyptDay() in the sync code and the
 // '+ interval 3 hours' in the SQL migration).
-const toEgyptDay = (iso) => new Date(new Date(iso).getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+const toEgyptDay = (iso) => egyptDay(iso);
 
 async function fetchAll(table, select, tweak) {
   const out = [];

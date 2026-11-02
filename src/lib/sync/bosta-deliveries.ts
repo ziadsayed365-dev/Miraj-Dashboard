@@ -1,6 +1,7 @@
 import "server-only";
 import { supabase } from "@/lib/supabase";
 import { bostaSearchByBusinessReference, type BostaDelivery } from "@/lib/bosta";
+import { egyptDay } from "@/lib/dates";
 
 const BATCH_SIZE = 150;
 const TIME_BUDGET_MS = 45_000; // leave headroom under Vercel's 60s function limit
@@ -42,10 +43,10 @@ function shopifyStoreName(): string {
   return domain.replace(/\.myshopify\.com$/, "");
 }
 
-// Egypt day = fixed UTC+3 offset, matching toEgyptDay() in sync/shopify-orders.ts
+// Egypt day via the Africa/Cairo timezone, matching toEgyptDay() in sync/shopify-orders.ts
 // and the '+ interval 3 hours' the SQL backfill uses.
 function toEgyptDay(isoDate: string): string {
-  return new Date(new Date(isoDate).getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return egyptDay(isoDate);
 }
 
 // The day the package physically reached Bosta, which is what Actual mode

@@ -1,6 +1,7 @@
 import "server-only";
 import { supabase } from "@/lib/supabase";
 import { getShopifyAccessToken, shopifyGraphQL } from "@/lib/shopify";
+import { egyptDay } from "@/lib/dates";
 
 const PAGE_SIZE = 50;
 // Leaves headroom under Vercel's 60s function limit, including the worst-case
@@ -90,10 +91,9 @@ type SyncResult = {
   error?: string;
 };
 
-// Egypt day = fixed UTC+3 offset, matching the same rule used in the database.
+// Egypt day via the Africa/Cairo timezone, matching the same rule used in the database.
 function toEgyptDay(isoDate: string): string {
-  const shifted = new Date(new Date(isoDate).getTime() + 3 * 60 * 60 * 1000);
-  return shifted.toISOString().slice(0, 10);
+  return egyptDay(isoDate);
 }
 
 // The courier writes delivery status back into Shopify fulfillments,

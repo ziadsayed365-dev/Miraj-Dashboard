@@ -41,9 +41,16 @@ function env(name) {
 const base = () => env("MIRAJ_URL").replace(/\/$/, "");
 const cronHeaders = () => ({ authorization: `Bearer ${env("MIRAJ_CRON_SECRET")}` });
 
+// Egypt observes DST (UTC+2 winter, UTC+3 summer); use the real Africa/Cairo
+// timezone so "yesterday" and the reply window match the dashboard's egyptToday().
+const EG_DAY_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" });
+const egyptDay = (v = Date.now()) => EG_DAY_FMT.format(v instanceof Date ? v : new Date(v));
+const addDaysEgypt = (dateStr, days) => { const d = new Date(dateStr + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+const egyptOffsetHours = (dateStr) => { const m = new Intl.DateTimeFormat("en-US", { timeZone: "Africa/Cairo", timeZoneName: "short" }).format(new Date(`${dateStr}T12:00:00Z`)).match(/GMT([+-]\d+)/); return m ? Number(m[1]) : 2; };
+
 function yesterdayInEgypt() {
-  // Same fixed +3h the dashboard's egyptToday() uses, so both agree on "yesterday".
-  return new Date(Date.now() + 3 * 3600_000 - 86_400_000).toISOString().slice(0, 10);
+  // Africa/Cairo day minus one (DST-aware), matching the dashboard's egyptToday().
+  return addDaysEgypt(egyptDay(), -1);
 }
 
 // A step can time out on one slow Meta or TikTok response (HTTP 504) and pass on

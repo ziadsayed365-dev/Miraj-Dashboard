@@ -1,12 +1,13 @@
 import "server-only";
 import { supabase } from "@/lib/supabase";
 import { fetchAllRows } from "@/lib/fetch-all";
+import { egyptDay } from "@/lib/dates";
 
 const RESOLVED_OUTCOMES = ["delivered", "failed_rto"];
 const MATURITY_DAYS = 15;
 
 function egyptToday(): string {
-  return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return egyptDay();
 }
 
 export async function runCalibration(): Promise<{ ok: boolean; modelsCalibrated: number; storeWideRate: number; error?: string }> {

@@ -1,9 +1,36 @@
+// Egypt observes daylight saving time: UTC+2 in winter, UTC+3 in summer. These
+// helpers read the real Africa/Cairo timezone instead of a fixed offset, so the
+// day a timestamp falls on stays correct across the spring/autumn switch.
+const EGYPT_TZ = "Africa/Cairo";
+const egyptDayFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: EGYPT_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** The Egypt calendar day (YYYY-MM-DD) a moment falls on. Defaults to now. */
+export function egyptDay(value: string | number | Date = Date.now()): string {
+  return egyptDayFmt.format(value instanceof Date ? value : new Date(value));
+}
+
+/** Egypt's UTC offset on a given calendar day: "+02:00" (winter) or "+03:00" (summer). */
+export function egyptOffset(dateStr: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: EGYPT_TZ,
+    timeZoneName: "longOffset",
+  }).formatToParts(new Date(`${dateStr}T12:00:00Z`));
+  const name = parts.find((p) => p.type === "timeZoneName")?.value ?? "";
+  const match = name.match(/([+-]\d{2}:\d{2})/);
+  return match ? match[1] : "+02:00";
+}
+
 export function egyptToday(): string {
-  return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return egyptDay();
 }
 
 export function daysAgo(n: number): string {
-  return new Date(Date.now() + 3 * 60 * 60 * 1000 - n * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return addDays(egyptDay(), -n);
 }
 
 export function addDays(dateStr: string, days: number): string {
