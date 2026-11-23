@@ -242,8 +242,9 @@ export async function getRateProjectedRows(
     // Only the open month is projected here, and both modes now bucket on the
     // Shopify order day, so the window is exactly [from, to] - no lag buffer is
     // needed any more (Actual used to bucket on the handover day, which could
-    // trail the order day by weeks).
-    (q) => q.gte("egypt_day", from).lte("egypt_day", to)
+    // trail the order day by weeks). Owner-removed orders (orders.excluded) are
+    // dropped entirely, including from ordersReceived - see migration 0091.
+    (q) => q.gte("egypt_day", from).lte("egypt_day", to).eq("excluded", false)
   );
 
   const byDate = new Map<string, DailyPnlRow>();

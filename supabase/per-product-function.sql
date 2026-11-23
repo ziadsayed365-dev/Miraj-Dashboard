@@ -29,6 +29,7 @@ as $$
       o.outcome
     from public.orders o
     where o.cancelled_at is null
+      and not o.excluded -- owner-removed orders, see migration 0091
   ),
   ord2 as (
     select * from ord where eff_day is not null and eff_day >= p_from and eff_day <= p_to

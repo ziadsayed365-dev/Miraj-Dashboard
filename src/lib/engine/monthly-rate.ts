@@ -85,10 +85,13 @@ export async function finalizeMonthlyRates(): Promise<{ ok: boolean; monthsFinal
       // Note it is NOT the basis the courier-cost lines use: Bosta Penalty and
       // the open-package fee are charged per SHIPPED order only (see margin.ts),
       // because a cancellation that never left the building was never billed.
+      // Owner-removed orders (orders.excluded) are left out of every count below,
+      // so a flagged order never moves a closed month's stored rate - see migration 0091.
       const [resolvedRes, cancelledRes, deliveredRes] = await Promise.all([
         supabase
           .from("orders")
           .select("id", { count: "exact", head: true })
+          .eq("excluded", false)
           .is("cancelled_at", null)
           .gte("egypt_day", month)
           .lt("egypt_day", monthEnd)
@@ -96,12 +99,14 @@ export async function finalizeMonthlyRates(): Promise<{ ok: boolean; monthsFinal
         supabase
           .from("orders")
           .select("id", { count: "exact", head: true })
+          .eq("excluded", false)
           .not("cancelled_at", "is", null)
           .gte("egypt_day", month)
           .lt("egypt_day", monthEnd),
         supabase
           .from("orders")
           .select("id", { count: "exact", head: true })
+          .eq("excluded", false)
           .is("cancelled_at", null)
           .gte("egypt_day", month)
           .lt("egypt_day", monthEnd)
@@ -168,7 +173,12 @@ async function countMonthDeliveries(
 ): Promise<{ delivered: number; returned: number; total: number }> {
   const monthEnd = firstOfNextMonth(month);
   const inMonth = () =>
-    supabase.from("orders").select("id", { count: "exact", head: true }).gte("egypt_day", month).lt("egypt_day", monthEnd);
+    supabase
+      .from("orders")
+      .select("id", { count: "exact", head: true })
+      .eq("excluded", false) // owner-removed orders, see migration 0091
+      .gte("egypt_day", month)
+      .lt("egypt_day", monthEnd);
   const scoped = () => (mode === "actual" ? inMonth().or(HANDED_TO_COURIER_FILTER) : inMonth());
 
   // Billed a return: came back from a delivery attempt, or was cancelled after
@@ -356,7 +366,8 @@ export async function finalizeSkuMonthlyRates(): Promise<{ ok: boolean; monthsFi
         supabase,
         "order_line_items",
         "id, product_id, orders!inner(egypt_day, outcome, cancelled_at)",
-        (query) => query.gte("orders.egypt_day", month).lt("orders.egypt_day", monthEnd)
+        (query) =>
+          query.gte("orders.egypt_day", month).lt("orders.egypt_day", monthEnd).eq("orders.excluded", false) // see migration 0091
       );
 
       const byProduct = new Map<number, { resolved: number; delivered: number }>();

@@ -24,6 +24,7 @@ as $$
   from public.order_line_items li
   join public.orders o on o.id = li.order_id
   where li.product_id is not null
+    and not o.excluded -- owner-removed orders, see migration 0091
   group by li.product_id, to_char(o.egypt_day, 'YYYY-MM');
 $$;
 

@@ -320,10 +320,13 @@ async function getMatureRowsScan(from: string, to: string, mode: DailyPnlMode): 
   const orders = await fetchAllRows<OrderRow>(
     supabase,
     "orders",
-    "id, egypt_day, outcome, cancelled_at, courier, self_delivered, bosta_tracking_number, shipping_fee_charged, order_line_items(quantity, revenue, cost_of_goods, allocated_courier_fee, allocated_open_package_fee, allocated_cod_cash_fee, packing_cost, refund_adjustment, damage_adjustment)"
+    "id, egypt_day, outcome, cancelled_at, courier, self_delivered, bosta_tracking_number, shipping_fee_charged, order_line_items(quantity, revenue, cost_of_goods, allocated_courier_fee, allocated_open_package_fee, allocated_cod_cash_fee, packing_cost, refund_adjustment, damage_adjustment)",
     // Filtered on the Shopify order date regardless of mode, so the shared
     // ordersReceived denominator below sees every order. Actual drops the
     // never-shipped ones inside the loop instead, where it can count them first.
+    // Owner-removed orders (orders.excluded) are dropped outright - see migration
+    // 0091; this mirrors the `not excluded` filter the daily_pnl SQL function uses.
+    (q) => q.eq("excluded", false)
   ).then((rows) => rows.filter((r) => r.egypt_day >= from && r.egypt_day <= to));
 
   const byDate = new Map<string, DailyPnlRow>();

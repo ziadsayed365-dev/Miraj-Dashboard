@@ -119,6 +119,7 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
         query
           .gte("egypt_day", from)
           .lte("egypt_day", effTo)
+          .eq("excluded", false) // owner-removed orders, see migration 0091
           .not("meta_campaign_id", "is", null)
     ),
     fetchAllRows<{ campaign_id: string | null; campaign_name: string | null; spend: number; date: string }>(
@@ -130,12 +131,18 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
     fetchAllRows<{ id: number; name: string }>(supabase, "products", "id, name"),
     fetchAllRows<{ id: number; title: string | null }>(supabase, "product_variants", "id, title"),
     getSkuProjectionRates(),
-    supabase.from("orders").select("id", { count: "exact", head: true }).gte("egypt_day", from).lte("egypt_day", effTo),
     supabase
       .from("orders")
       .select("id", { count: "exact", head: true })
       .gte("egypt_day", from)
       .lte("egypt_day", effTo)
+      .eq("excluded", false), // owner-removed orders, see migration 0091
+    supabase
+      .from("orders")
+      .select("id", { count: "exact", head: true })
+      .gte("egypt_day", from)
+      .lte("egypt_day", effTo)
+      .eq("excluded", false)
       .is("attribution_synced_at", null),
   ]);
   if (placed.error) throw new Error(`Failed to count orders: ${placed.error.message}`);
@@ -147,7 +154,7 @@ async function computeCampaignPnl(from: string, to: string): Promise<CampaignPnl
   const chatOrders =
     chat.exactTags.length > 0
       ? await fetchAllRows<OrderRow>(supabase, "orders", ORDER_SELECT, (query) =>
-          query.gte("egypt_day", from).lte("egypt_day", effTo).overlaps("tags", chat.exactTags)
+          query.gte("egypt_day", from).lte("egypt_day", effTo).eq("excluded", false).overlaps("tags", chat.exactTags)
         )
       : [];
   const ordersById = new Map<number, OrderRow>();

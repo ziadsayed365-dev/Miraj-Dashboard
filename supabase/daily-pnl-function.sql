@@ -54,6 +54,10 @@ as $$
       (o.bosta_tracking_number is not null or o.self_delivered) as handed_over
     from public.orders o
     where o.egypt_day is not null
+      -- Owner-removed orders (orders.excluded) drop out of every figure below -
+      -- revenue, COGS, fees and the Delivery Rate denominator alike. See
+      -- migration 0091.
+      and not o.excluded
   ),
   -- Every order, whatever its mode or outcome: the Delivery Rate denominator.
   received_agg as (
