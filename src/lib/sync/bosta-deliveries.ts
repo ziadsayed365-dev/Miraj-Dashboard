@@ -164,17 +164,26 @@ export async function syncBostaDeliveries(): Promise<SyncResult> {
     for (const order of orders ?? []) {
       if (Date.now() - startedAt > TIME_BUDGET_MS) break;
 
-      // Bosta stores the reference as "<shopify-store>:<order number>", e.g.
-      // "tu1ssd-ws:#24135" - Shopify's own integration writes it that way.
-      // This used to search the bare order number ("#24135"), which matches
-      // NOTHING: verified against the live API, bare returns 0 deliveries and
-      // the prefixed form returns 1, on every order tried. That is why
-      // bosta_events is empty and bosta_picked_up_day is null on all 35,866
-      // orders despite the sync being wired up.
-      const businessReference = `${shopifyStoreName()}:${order.order_number}`;
-      let legs: BostaDelivery[];
+      // Bosta's businessReference format changed when the store re-onboarded to
+      // Bosta on 2026-11-11: deliveries created since are stored as
+      // "SY-MIRAJ-<n>" (digits only, no '#'), while orders shipped before that
+      // still carry Shopify's native "<store>:#<n>" form, e.g. "tu1ssd-ws:#24135".
+      // Try the current format first and fall back to the legacy one, so one
+      // sync covers every order no matter when it shipped. (Searching the bare
+      // order number matches NOTHING - verified against the live API: bare
+      // returns 0 deliveries, a prefixed form returns 1.)
+      const orderDigits = order.order_number.replace(/\D/g, "");
+      const references = [`SY-MIRAJ-${orderDigits}`, `${shopifyStoreName()}:${order.order_number}`];
+      let legs: BostaDelivery[] = [];
+      let matchedReference = references[0];
       try {
-        legs = await bostaSearchByBusinessReference(businessReference);
+        for (const ref of references) {
+          legs = await bostaSearchByBusinessReference(ref);
+          if (legs.length > 0) {
+            matchedReference = ref;
+            break;
+          }
+        }
       } catch (err) {
         errors.push(`Order ${order.order_number}: ${err instanceof Error ? err.message : "unknown error"}`);
         continue; // leave last_bosta_sync_at untouched so it's retried next run
@@ -187,7 +196,7 @@ export async function syncBostaDeliveries(): Promise<SyncResult> {
           {
             order_id: order.id,
             bosta_delivery_id: leg.trackingNumber,
-            business_reference: leg.businessReference ?? businessReference,
+            business_reference: leg.businessReference ?? matchedReference,
             bosta_type: leg.type.value,
             bosta_state: leg.state.value,
             attempt_number: leg.attemptsCount,

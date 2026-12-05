@@ -294,6 +294,26 @@ async function upsertOrder(
   const governorate = node.shippingAddress?.province ?? null;
   const delivery = classifyDelivery(node.fulfillments ?? []);
 
+  // The courier (Bosta/J&T) is the source of truth for delivery outcome, but it
+  // no longer writes fulfilments back into Shopify for orders shipped since the
+  // 2026-11-11 Bosta re-onboarding - those show here as UNFULFILLED with no
+  // fulfilment at all. So only let a Shopify fulfilment SET outcome/tracking
+  // when there genuinely is one; when Shopify has nothing (delivery.outcome ===
+  // null), omit these columns so the value the Bosta deliveries sync or the J&T
+  // waybill import wrote survives this pass instead of being clobbered back to
+  // null. (An omitted column is left untouched by the upsert's ON CONFLICT
+  // UPDATE.) shopify_fulfillment_status is Shopify's own field, always written.
+  const deliveryFields = delivery.outcome
+    ? {
+        outcome: delivery.outcome,
+        outcome_governorate: governorate,
+        resolved_at: delivery.resolvedAt,
+        // COD is collected on delivery, so a delivered order collected its total.
+        cod_amount_collected: delivery.outcome === "delivered" ? totalPrice : null,
+        bosta_tracking_number: delivery.trackingNumber,
+      }
+    : {};
+
   const { data: orderRow, error: orderErr } = await supabase
     .from("orders")
     .upsert(
@@ -312,13 +332,9 @@ async function upsertOrder(
         governorate_shopify: governorate,
         cancelled_at: node.cancelledAt ?? null,
         financial_status: node.displayFinancialStatus ?? null,
-        // Delivery outcome via Shopify fulfillments.
-        outcome: delivery.outcome,
-        outcome_governorate: delivery.outcome ? governorate : null,
-        resolved_at: delivery.resolvedAt,
-        // COD is collected on delivery, so a delivered order collected its total.
-        cod_amount_collected: delivery.outcome === "delivered" ? totalPrice : null,
-        bosta_tracking_number: delivery.trackingNumber,
+        // Delivery outcome via Shopify fulfillments - see deliveryFields above;
+        // only set when Shopify actually has a fulfilment, else left untouched.
+        ...deliveryFields,
         shopify_fulfillment_status: delivery.fulfillmentStatus,
         last_bosta_sync_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
